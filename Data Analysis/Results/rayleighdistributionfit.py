@@ -113,6 +113,19 @@ if __name__ == "__main__":
 
     plt.hist(step_sizes, bins=n, density=True)
     plt.plot(r_fit, rayleigh_fit, label="Rayleigh Curve Fit")
+    equation = (
+        rf"$f(r) = \frac{{r}}{{{2 * D_fit * dt:.4g}}}"
+        rf"\exp\left(-\frac{{r^2}}{{{4 * D_fit * dt:.4g}}}\right)$"
+        # "\n"
+        # rf"$D = {D_fit:.4g}\ \mathrm{{\mu m^2/s}},\quad "
+        # rf"\Delta t = {dt:g}\ \mathrm{{s}}$"
+    )
+    plt.gca().text(
+        0.98, 0.97, equation, transform=plt.gca().transAxes,
+        ha="right", va="top",
+        bbox={"facecolor": "white", "alpha": 0.8, "edgecolor": "none"},
+    )
+    plt.legend()
     plt.title("Rayleigh Distribution")
     plt.xlabel("Step Sizes (um)")
     plt.ylabel("Frequency")
