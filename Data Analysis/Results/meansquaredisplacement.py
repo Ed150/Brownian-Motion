@@ -9,11 +9,12 @@ Since the tracker gives (x, y) the motion is 2-D, so
 """
 import os
 import glob
-from pathlib import Path
 import numpy as np
 import matplotlib.pyplot as plt
 from scipy import stats
 from scipy.optimize import curve_fit
+from pathlib import Path
+import re
 
 # ----------------------------------------------------------------------------
 # Settings
@@ -25,7 +26,7 @@ OUTPUT_FOLDER = PROJECT_ROOT / "Data Analysis" / "Results" / "Output"
 SKIP_ROWS = 2            # number of header lines at the top of each file
 
 # Constants from the lab manual
-PIXEL = 0.1204           # um per pixel
+PIXEL = 0.12048          # um per pixel
 PIXEL_ERR = 0.003
 DT = 0.5                 # s between frames (2 frames per second)
 DT_ERR = 0.03            # s
@@ -60,11 +61,15 @@ def say(text=""):
     print(text)
     lines.append(text)
 
+def natural_key(text):
+  return [int(c) if c.isdigit() else c for c in re.split(r'(\d+)', text)]
+
 
 # ----------------------------------------------------------------------------
 # Load the data
 # ----------------------------------------------------------------------------
-files = sorted(glob.glob(os.path.join(DATA_FOLDER, "*.txt")))
+files = sorted(glob.glob(os.path.join(DATA_FOLDER, "*.txt")), key=natural_key)
+print(files)
 if len(files) == 0:
     raise SystemExit("No .txt files found in the folder '" + DATA_FOLDER + "'")
 
@@ -93,7 +98,8 @@ slopes = []
 intercepts = []
 D_values = []
 k_values = []
-r2_errors = []
+r2_errors = []         # position error only (used for chi^2)
+r2_plot_errors = []    # position error + pixel size error (used for the error bars)
 
 say("Fit of r^2 = a + 4*D*t for each bead")
 say("(chi2_red uses the position error on each point as the uncertainty)")
@@ -117,6 +123,12 @@ for i in range(n_beads):
     D_values.append(D)
     k_values.append(k)
     r2_errors.append(err)
+
+    # The pixel size error is the same for every point, so it is not used in the
+    # fit or the chi^2 (it is in the error budget for k instead), but it is added
+    # to the error bars on the graphs. r^2 goes as (pixel size)^2, so the relative
+    # error on r^2 is 2 * PIXEL_ERR / PIXEL.
+    r2_plot_errors.append(np.sqrt(err ** 2 + (2 * PIXEL_ERR / PIXEL * r2) ** 2))
     say("%-10s %10.4f %10.4f %12.3e %9.1f %7.3f %9.1f" % (
         names[i], D, fit.stderr / 4, k, 100 * (k - K_ACCEPTED) / K_ACCEPTED,
         fit.rvalue ** 2, chi2_red))
@@ -166,6 +178,28 @@ say("  slope = %.3f +/- %.3f um^2/s, intercept = %.3f +/- %.3f um^2" % (
     slope_ens, slope_ens_err, popt[0], np.sqrt(pcov[0, 0])))
 say("  reduced chi^2 = %.2f" % chi2_ens)
 say("  D = %.4f +/- %.4f um^2/s" % (D_ens, D_ens_err))
+
+# Residuals of this fit in units of the error bar: z = (data - fit) / sigma
+z = res / r2_sem[1:]
+dof = len(res) - 2
+chi2_total = chi2_ens * dof
+p_value = stats.chi2.sf(chi2_total, dof)
+R2_ens = 1 - np.sum(res ** 2) / np.sum((r2_mean[1:] - r2_mean[1:].mean()) ** 2)
+third = len(z) // 3
+
+say()
+say("Goodness of fit of the average r^2 fit")
+say("  chi^2 = %.1f for %d degrees of freedom, reduced chi^2 = %.2f (ideal value is 1)" % (
+    chi2_total, dof, chi2_ens))
+say("  probability of a chi^2 this large or larger: p = %.2e" % p_value)
+say("  R^2 = %.4f" % R2_ens)
+say("Residuals in units of the error bar (z)")
+say("  mean z = %.2f, within 1 sigma: %.0f %%, within 2 sigma: %.0f %% (expect 68 %% and 95 %%)" % (
+    np.mean(z), 100 * np.mean(np.abs(z) < 1), 100 * np.mean(np.abs(z) < 2)))
+say("  mean z in the first, middle and last third of the time range: %.1f, %.1f, %.1f" % (
+    np.mean(z[:third]), np.mean(z[third:2 * third]), np.mean(z[2 * third:])))
+# note: neighbouring residuals are always correlated here, even for pure diffusion,
+# because every point of the average comes from the same random walks.
 
 # ----------------------------------------------------------------------------
 # Boltzmann constant and its uncertainty
@@ -222,14 +256,20 @@ np.savetxt(os.path.join(OUTPUT_FOLDER, "per_bead_results.csv"), table, delimiter
 # Figures
 # ----------------------------------------------------------------------------
 # 1. all beads on one plot
-plt.figure(figsize=(7, 5))
+plt.figure(figsize=(8, 5.5))
 for i in range(n_beads):
-    plt.plot(times[i], r2_all[i], ".", markersize=3, color="C%d" % (i % 10))
-    plt.plot(times[i], intercepts[i] + slopes[i] * times[i], "-", linewidth=1, color="C%d" % (i % 10))
+    colour = "C%d" % (i % 10)
+    # error bars are drawn on every 5th point so that they can still be read
+    plt.errorbar(times[i], r2_all[i], yerr=r2_plot_errors[i], fmt=".", markersize=3,
+                 elinewidth=0.6, capsize=2, errorevery=5, color=colour)
+    plt.plot(times[i], intercepts[i] + slopes[i] * times[i], "-", linewidth=1, color=colour)
 plt.xlabel("Time (s)")
 plt.ylabel(r"Squared distance from start, $r^2$ ($\mu$m$^2$)")
-plt.title("Squared distance vs time for all beads\n(dots: data, lines: straight-line fits)")
+plt.title("Squared distance vs time for all beads\n"
+          "(dots: data, lines: straight-line fits, error bars on every 5th point:\n"
+          "position and pixel size uncertainty)", fontsize=10)
 plt.grid(alpha=0.3)
+plt.legend(names, fontsize=8, ncol=2, loc="upper left", bbox_to_anchor=(1.01, 1))
 plt.tight_layout()
 plt.savefig(os.path.join(OUTPUT_FOLDER, "fig1_r2_all_beads.png"), dpi=200)
 plt.close()
@@ -243,33 +283,46 @@ for i in range(nrows * ncols):
     if i >= n_beads:
         ax.axis("off")
         continue
-    ax.errorbar(times[i], r2_all[i], yerr=r2_errors[i], fmt="k.", markersize=3,
-                elinewidth=0.5, label="data")
+    ax.errorbar(times[i], r2_all[i], yerr=r2_plot_errors[i], fmt="k.", markersize=3,
+                elinewidth=0.5, capsize=2, label="data")
     ax.plot(times[i], intercepts[i] + slopes[i] * times[i], "r-", label="fit")
     ax.set_title("%s: D = %.3f $\\mu$m$^2$/s" % (names[i], D_values[i]), fontsize=9)
     ax.set_xlabel("Time (s)")
     ax.set_ylabel(r"$r^2$ ($\mu$m$^2$)")
     ax.grid(alpha=0.3)
 axes[0, 0].legend(fontsize=8)
-fig.suptitle("Squared distance vs time for each bead (error bars from the position uncertainty)")
+fig.suptitle("Squared distance vs time for each bead\n\n")
 fig.tight_layout()
 fig.savefig(os.path.join(OUTPUT_FOLDER, "fig2_r2_each_bead.png"), dpi=200)
 plt.close(fig)
 
 # 3. average over all beads
-plt.figure(figsize=(7, 5))
-plt.errorbar(t_ens, r2_mean, yerr=r2_sem, fmt="ko", markersize=3, elinewidth=0.8,
-             label="average of %d beads (error bar = standard error)" % n_beads)
-plt.plot(t_ens, line(t_ens, *popt), "r-",
+fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(7, 7.5), sharex=True,
+                               gridspec_kw={"height_ratios": [3, 2]})
+
+# top: the data and the fit. Error bars: standard error and pixel size error in quadrature
+r2_mean_plot_err = np.sqrt(r2_sem ** 2 + (2 * PIXEL_ERR / PIXEL * r2_mean) ** 2)
+ax1.errorbar(t_ens, r2_mean, yerr=r2_mean_plot_err, fmt="ko", markersize=3, elinewidth=0.8, capsize=2,
+             label="average of %d beads (error bar: standard error + pixel size error)" % n_beads)
+ax1.plot(t_ens, line(t_ens, *popt), "r-",
          label="fit: slope = %.2f $\\mu$m$^2$/s, D = %.3f $\\mu$m$^2$/s" % (slope_ens, D_ens))
-plt.xlabel("Time (s)")
-plt.ylabel(r"Average squared distance, $\langle r^2 \rangle$ ($\mu$m$^2$)")
-plt.title("Average squared distance vs time")
-plt.legend(fontsize=8)
-plt.grid(alpha=0.3)
-plt.tight_layout()
-plt.savefig(os.path.join(OUTPUT_FOLDER, "fig3_average_r2.png"), dpi=200)
-plt.close()
+ax1.set_ylabel(r"Average squared distance, $\langle r^2 \rangle$ ($\mu$m$^2$)")
+ax1.set_title("Average squared distance vs time")
+ax1.legend(fontsize=8)
+ax1.grid(alpha=0.3)
+
+# bottom: residuals of the fit in units of the error bar (standard error, as in the chi^2)
+ax2.axhline(0, color="r", linewidth=1)
+ax2.errorbar(t_ens[1:], res, yerr=r2_sem[1:], fmt="ko", markersize=3, elinewidth=0.8, capsize=2)
+ax2.set_xlabel("Time (s)")
+ax2.set_ylabel(r"Residual, data $-$ fit ($\mu$m$^2$)")
+ax2.set_title("Residuals of the fit, reduced $\\chi^2$ = %.2f\n"
+              "(error bars: standard error, as used in the $\\chi^2$)" % chi2_ens, fontsize=10)
+ax2.grid(alpha=0.3)
+
+fig.tight_layout()
+fig.savefig(os.path.join(OUTPUT_FOLDER, "fig3_average_r2.png"), dpi=200)
+plt.close(fig)
 
 # 4. k for each bead
 plt.figure(figsize=(7, 4.5))
@@ -284,6 +337,25 @@ plt.legend(fontsize=8)
 plt.tight_layout()
 plt.savefig(os.path.join(OUTPUT_FOLDER, "fig4_k_each_bead.png"), dpi=200)
 plt.close()
+
+# 5. residuals of the fit to each bead (the residuals of the average are in figure 3)
+fig, axes = plt.subplots(nrows, ncols, figsize=(4 * ncols, 3.2 * nrows), squeeze=False)
+for i in range(nrows * ncols):
+    ax = axes[i // ncols, i % ncols]
+    if i >= n_beads:
+        ax.axis("off")
+        continue
+    resid = r2_all[i] - (intercepts[i] + slopes[i] * times[i])
+    ax.errorbar(times[i], resid, yerr=r2_errors[i], fmt="k.", markersize=3, elinewidth=0.5, capsize=2)
+    ax.axhline(0, color="r")
+    ax.set_title(names[i], fontsize=9)
+    ax.set_xlabel("Time (s)")
+    ax.set_ylabel(r"Residual ($\mu$m$^2$)")
+    ax.grid(alpha=0.3)
+fig.suptitle("Residuals (data $-$ fit) of the fit to each bead\n(error bars: position uncertainty, as used in $\\chi^2$)")
+fig.tight_layout()
+fig.savefig(os.path.join(OUTPUT_FOLDER, "fig5_residuals_each_bead.png"), dpi=200)
+plt.close(fig)
 
 print()
 print("Figures and results.txt saved in '%s'" % OUTPUT_FOLDER)
