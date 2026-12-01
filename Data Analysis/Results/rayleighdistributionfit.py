@@ -98,14 +98,18 @@ if __name__ == "__main__":
     if degrees_of_freedom <= 0:
         raise ValueError("Not enough populated bins for a chi-square goodness-of-fit test.")
     chi_square = stats.chisquare(grouped_observed, grouped_expected, ddof=1)
+    chi_square_err = np.sqrt(2 * degrees_of_freedom)
+    reduced_chi_square = chi_square.statistic / degrees_of_freedom
+    reduced_chi_square_err = np.sqrt(2 / degrees_of_freedom)
 
     print(f"D fit from curve: {D_fit:.6g} +/- {D_fit_err:.2g} um^2/s (fit error)")
     print(f"D total uncertainty: +/- {D_total_err:.2g} um^2/s")
     print(f"  pixel-scale contribution: +/- {D_pixel_err:.2g} um^2/s")
     print(f"  frame-time contribution: +/- {D_time_err:.2g} um^2/s")
-    print(f"Chi-square goodness of fit: chi^2 = {chi_square.statistic:.2f}, "
-          f"dof = {degrees_of_freedom}, reduced chi^2 = "
-          f"{chi_square.statistic / degrees_of_freedom:.2f}, p = {chi_square.pvalue:.4g}")
+    print(f"Chi-square goodness of fit: chi^2 = {chi_square.statistic:.2f} "
+          f"+/- {chi_square_err:.2f}, dof = {degrees_of_freedom}, "
+          f"reduced chi^2 = {reduced_chi_square:.2f} "
+          f"+/- {reduced_chi_square_err:.2f}, p = {chi_square.pvalue:.4g}")
 
     plt.hist(step_sizes, bins=n, density=True)
     plt.plot(r_fit, rayleigh_fit, label="Rayleigh Curve Fit")
