@@ -11,6 +11,29 @@ def distance(x1, y1, x2, y2):
 def rayleigh(r, t, D):
     return (r / (2 * D * t)) * (np.exp((-r**2)/(4 * D * t)))
 
+def group_chi_square_bins(observed, expected, minimum_expected=5):
+    grouped_observed = []
+    grouped_expected = []
+    observed_sum = 0
+    expected_sum = 0
+
+    for observed_count, expected_count in zip(observed, expected):
+        observed_sum += observed_count
+        expected_sum += expected_count
+        if expected_sum >= minimum_expected:
+            grouped_observed.append(observed_sum)
+            grouped_expected.append(expected_sum)
+            observed_sum = 0
+            expected_sum = 0
+
+    if expected_sum > 0:
+        if not grouped_expected:
+            raise ValueError("Not enough observations for a chi-square goodness-of-fit test.")
+        grouped_observed[-1] += observed_sum
+        grouped_expected[-1] += expected_sum
+
+    return np.asarray(grouped_observed), np.asarray(grouped_expected)
+
 if __name__ == "__main__":
     PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent #pulls the local repository path automatically from computer assuming this file is 2 sub-folders deep
 
@@ -53,13 +76,36 @@ if __name__ == "__main__":
     bins = (bin_edges[:-1] + bin_edges[1:])/2
 
     dt = 0.5
+    dt_err = 0.03
     D_guess = np.mean(step_sizes**2) / (4 * dt)
     y, cov = curve_fit(lambda r, D: rayleigh(r, dt, D), bins, freq, p0=[D_guess], bounds=(0, np.inf))
 
     D_fit = y[0]
+    D_fit_err = np.sqrt(cov[0, 0])
+    D_pixel_err = D_fit * 2 * dpx / px
+    D_time_err = D_fit * dt_err / dt
+    D_total_err = np.sqrt(D_fit_err**2 + D_pixel_err**2 + D_time_err**2)
     r_fit = np.linspace(0, max(step_sizes), n)
     rayleigh_fit = rayleigh(r_fit, dt, D_fit)
-    print("D fit from curve:", D_fit)
+
+    observed, bin_edges = np.histogram(step_sizes, bins=np.linspace(0, max(step_sizes), n + 1))
+    scale = np.sqrt(2 * dt * D_fit)
+    expected = len(step_sizes) * np.diff(stats.rayleigh.cdf(bin_edges, scale=scale))
+    expected = np.append(expected, len(step_sizes) * stats.rayleigh.sf(bin_edges[-1], scale=scale))
+    observed = np.append(observed, 0)
+    grouped_observed, grouped_expected = group_chi_square_bins(observed, expected)
+    degrees_of_freedom = len(grouped_observed) - 2
+    if degrees_of_freedom <= 0:
+        raise ValueError("Not enough populated bins for a chi-square goodness-of-fit test.")
+    chi_square = stats.chisquare(grouped_observed, grouped_expected, ddof=1)
+
+    print(f"D fit from curve: {D_fit:.6g} +/- {D_fit_err:.2g} um^2/s (fit error)")
+    print(f"D total uncertainty: +/- {D_total_err:.2g} um^2/s")
+    print(f"  pixel-scale contribution: +/- {D_pixel_err:.2g} um^2/s")
+    print(f"  frame-time contribution: +/- {D_time_err:.2g} um^2/s")
+    print(f"Chi-square goodness of fit: chi^2 = {chi_square.statistic:.2f}, "
+          f"dof = {degrees_of_freedom}, reduced chi^2 = "
+          f"{chi_square.statistic / degrees_of_freedom:.2f}, p = {chi_square.pvalue:.4g}")
 
     plt.hist(step_sizes, bins=n, density=True)
     plt.plot(r_fit, rayleigh_fit, label="Rayleigh Curve Fit")
